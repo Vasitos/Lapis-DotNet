@@ -35,7 +35,8 @@ public class InteractionHandlingService : IHostedService
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        _discord.Ready += () => _interactions.RegisterCommandsGloballyAsync(true);
+        _discord.Ready += OnReadyAsync;
+        _discord.JoinedGuild += OnJoinedGuildAsync;
         _discord.InteractionCreated += OnInteractionAsync;
         _interactions.InteractionExecuted += OnInteractionExecutedAsync;
 
@@ -44,9 +45,52 @@ public class InteractionHandlingService : IHostedService
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
+        _discord.Ready -= OnReadyAsync;
+        _discord.JoinedGuild -= OnJoinedGuildAsync;
+        _discord.InteractionCreated -= OnInteractionAsync;
         _interactions.InteractionExecuted -= OnInteractionExecutedAsync;
         _interactions.Dispose();
         return Task.CompletedTask;
+    }
+
+    private async Task OnReadyAsync()
+    {
+        try
+        {
+            await _discord.Rest.DeleteAllGlobalCommandsAsync();
+            _logger.LogInformation("Cleared global slash commands to avoid duplicates with guild-scoped commands.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not clear global slash commands.");
+        }
+
+        foreach (var guild in _discord.Guilds)
+        {
+            await RegisterCommandsForGuildAsync(guild);
+        }
+    }
+
+    private Task OnJoinedGuildAsync(SocketGuild guild)
+    {
+        return RegisterCommandsForGuildAsync(guild);
+    }
+
+    private async Task RegisterCommandsForGuildAsync(SocketGuild guild)
+    {
+        try
+        {
+            await _interactions.RegisterCommandsToGuildAsync(guild.Id, deleteMissing: true);
+            _logger.LogInformation("Synchronized slash commands for guild '{GuildName}' ({GuildId}).", guild.Name, guild.Id);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Failed to synchronize slash commands for guild '{GuildName}' ({GuildId}). Ensure the bot was invited with the 'applications.commands' scope.",
+                guild.Name,
+                guild.Id);
+        }
     }
 
     private async Task OnInteractionAsync(SocketInteraction interaction)

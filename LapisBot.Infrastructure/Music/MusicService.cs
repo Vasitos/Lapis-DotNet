@@ -27,6 +27,7 @@ public sealed class MusicService : IMusicService, IAsyncDisposable
         _config = config.Value;
         _logger = logger;
 
+        DaveNativeCompat.ConfigureLogSink(_logger);
         _discord.UserVoiceStateUpdated += OnUserVoiceStateUpdatedAsync;
     }
 
@@ -66,6 +67,8 @@ public sealed class MusicService : IMusicService, IAsyncDisposable
         var session = _sessions.GetOrAdd(
             guildId,
             id => new GuildMusicSession(id, _ytDlpService, _config, _logger, RemoveSession));
+
+        SyncKnownVoiceUsers(voiceChannel);
 
         try
         {
@@ -246,7 +249,57 @@ public sealed class MusicService : IMusicService, IAsyncDisposable
             session.CancelEmptyChannelDisconnect();
         }
 
+        if (after.VoiceChannel is not null)
+        {
+            SyncKnownVoiceUsers();
+        }
+
         return Task.CompletedTask;
+    }
+
+    private void SyncKnownVoiceUsers(IVoiceChannel? targetChannel = null)
+    {
+        HashSet<ulong> ids = [];
+
+        if (_discord.CurrentUser is not null)
+        {
+            ids.Add(_discord.CurrentUser.Id);
+        }
+
+        if (targetChannel is SocketVoiceChannel targetSocketChannel)
+        {
+            foreach (var user in targetSocketChannel.ConnectedUsers)
+            {
+                ids.Add(user.Id);
+            }
+
+            foreach (var user in targetSocketChannel.Guild.Users)
+            {
+                if (user.VoiceChannel?.Id == targetSocketChannel.Id)
+                {
+                    ids.Add(user.Id);
+                }
+            }
+        }
+
+        foreach (var guildId in _sessions.Keys)
+        {
+            var guild = _discord.GetGuild(guildId);
+            if (guild is null)
+            {
+                continue;
+            }
+
+            foreach (var user in guild.Users)
+            {
+                if (user.VoiceChannel is not null)
+                {
+                    ids.Add(user.Id);
+                }
+            }
+        }
+
+        DaveNativeCompat.SyncKnownUsers(ids);
     }
 
     private void RemoveSession(ulong guildId)
