@@ -63,6 +63,8 @@ internal sealed class FfmpegPcmAudioStream : IPcmAudioStream
         ffmpegInfo.ArgumentList.Add("-hide_banner");
         ffmpegInfo.ArgumentList.Add("-loglevel");
         ffmpegInfo.ArgumentList.Add("error");
+        ffmpegInfo.ArgumentList.Add("-threads");
+        ffmpegInfo.ArgumentList.Add("1");
         ffmpegInfo.ArgumentList.Add("-i");
         ffmpegInfo.ArgumentList.Add("pipe:0");
         ffmpegInfo.ArgumentList.Add("-vn");
@@ -106,6 +108,10 @@ internal sealed class FfmpegPcmAudioStream : IPcmAudioStream
             _disposeCts.Dispose();
             throw;
         }
+
+        // Keep the gateway/audio heartbeats ahead of the helpers on a 1-shared-CPU host.
+        TryLowerPriority(_ytDlpProcess);
+        TryLowerPriority(_ffmpegProcess);
 
         _ytDlpErrorTask = DrainErrorStreamAsync(_ytDlpProcess.StandardError, "yt-dlp", _disposeCts.Token);
         _ffmpegErrorTask = DrainErrorStreamAsync(_ffmpegProcess.StandardError, "ffmpeg", _disposeCts.Token);
@@ -214,6 +220,18 @@ internal sealed class FfmpegPcmAudioStream : IPcmAudioStream
         _ytDlpProcess.Dispose();
         _ffmpegProcess.Dispose();
         _disposeCts.Dispose();
+    }
+
+    private static void TryLowerPriority(Process process)
+    {
+        try
+        {
+            process.PriorityClass = ProcessPriorityClass.BelowNormal;
+        }
+        catch
+        {
+            // Process may have exited already or the OS denied the change.
+        }
     }
 
     private static void SafeKill(Process process)
