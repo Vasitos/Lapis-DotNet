@@ -1,5 +1,6 @@
 ﻿namespace LapisBot.Handlers.Interaction;
 
+using Commands.Music;
 using Discord;
 using Discord.Interactions;
 using Discord.WebSocket;
@@ -41,6 +42,11 @@ public class InteractionHandlingService : IHostedService
         _interactions.InteractionExecuted += OnInteractionExecutedAsync;
 
         await _interactions.AddModulesAsync(Assembly.GetEntryAssembly(), _services);
+
+        if (_config.GetValue<bool>("MusicConfiguration:Enabled"))
+        {
+            await _interactions.AddModuleAsync<MusicCommands>(_services);
+        }
     }
 
     public Task StopAsync(CancellationToken cancellationToken)

@@ -2,6 +2,7 @@ namespace LapisBot.Domain.Music;
 
 public class MusicConfiguration
 {
+    public bool Enabled { get; set; } = false;
     public string YtDlpPath { get; set; } = "yt-dlp";
     public string FfmpegPath { get; set; } = "ffmpeg";
     public int MaxPlaylistItems { get; set; } = 50;

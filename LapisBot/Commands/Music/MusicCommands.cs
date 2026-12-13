@@ -6,6 +6,7 @@ using Domain.Music;
 using Infrastructure.Music;
 using System.Text;
 
+[DontAutoRegister]
 [RequireContext(ContextType.Guild)]
 public class MusicCommands : InteractionModuleBase<SocketInteractionContext>
 {
