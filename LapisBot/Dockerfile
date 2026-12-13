@@ -82,8 +82,11 @@ RUN gcc -shared -fPIC -O2 "/src/LapisBot.Infrastructure/Music/Native/dave_shim.c
        '  assert(dlsym(h, "daveEncryptorEncrypt") != 0);' \
        '  assert(dlsym(h, "daveFree") != 0);' \
        '  void (*set_users)(const char*) = (void (*)(const char*))dlsym(h, "lapisDaveSetKnownUsers");' \
+       '  void (*add_user)(const char*) = (void (*)(const char*))dlsym(h, "lapisDaveAddKnownUser");' \
        '  assert(set_users != 0);' \
+       '  assert(add_user != 0);' \
        '  set_users("259860579961798668");' \
+       '  add_user("256091004489170954");' \
        '  return 0;' \
        '}' > /tmp/test_shim.c \
     && gcc /tmp/test_shim.c -ldl -o /tmp/test_shim \

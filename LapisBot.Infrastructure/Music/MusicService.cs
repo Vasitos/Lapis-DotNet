@@ -6,10 +6,15 @@ using Domain.Music;
 using Domain.Music.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using System.Collections;
 using System.Collections.Concurrent;
+using System.Reflection;
 
 public sealed class MusicService : IMusicService, IAsyncDisposable
 {
+    private static readonly FieldInfo? GuildVoiceStatesField =
+        typeof(SocketGuild).GetField("_voiceStates", BindingFlags.Instance | BindingFlags.NonPublic);
+
     private readonly DiscordSocketClient _discord;
     private readonly IYtDlpService _ytDlpService;
     private readonly MusicConfiguration _config;
@@ -69,13 +74,8 @@ public sealed class MusicService : IMusicService, IAsyncDisposable
             guildId,
             id => new GuildMusicSession(id, _ytDlpService, _config, _logger, RemoveSession));
 
-        if (voiceChannel is SocketVoiceChannel socketChannel && !socketChannel.Guild.HasAllMembers)
-        {
-            // Users already in voice may be missing from the cache, and libdave rejects the MLS welcome if it doesn't know them.
-            await socketChannel.Guild.DownloadUsersAsync().ConfigureAwait(false);
-        }
-
-        SyncKnownVoiceUsers(voiceChannel);
+        DaveNativeCompat.AddKnownUser(requestedById);
+        SyncKnownVoiceUsers(guildId, voiceChannel);
 
         try
         {
@@ -215,6 +215,11 @@ public sealed class MusicService : IMusicService, IAsyncDisposable
 
     private Task OnUserVoiceStateUpdatedAsync(SocketUser user, SocketVoiceState before, SocketVoiceState after)
     {
+        if (before.VoiceChannel is not null || after.VoiceChannel is not null)
+        {
+            DaveNativeCompat.AddKnownUser(user.Id);
+        }
+
         var botId = _discord.CurrentUser?.Id;
         if (botId is null)
         {
@@ -250,8 +255,9 @@ public sealed class MusicService : IMusicService, IAsyncDisposable
         // A user left the bot's active voice channel.
         if (before.VoiceChannel?.Id == activeChannelId.Value && after.VoiceChannel?.Id != activeChannelId.Value)
         {
-            var humanCount = before.VoiceChannel.ConnectedUsers.Count(u => !u.IsBot);
-            if (humanCount == 0)
+            var cachedHumanCount = before.VoiceChannel.ConnectedUsers.Count(u => !u.IsBot);
+            var rawChannelParticipantCount = CountChannelVoiceStates(before.VoiceChannel.Guild, activeChannelId.Value, botId.Value);
+            if (cachedHumanCount == 0 && rawChannelParticipantCount == 0)
             {
                 session.ScheduleEmptyChannelDisconnect();
             }
@@ -264,13 +270,13 @@ public sealed class MusicService : IMusicService, IAsyncDisposable
 
         if (after.VoiceChannel is not null)
         {
-            SyncKnownVoiceUsers();
+            SyncKnownVoiceUsers(guildId.Value, after.VoiceChannel);
         }
 
         return Task.CompletedTask;
     }
 
-    private void SyncKnownVoiceUsers(IVoiceChannel? targetChannel = null)
+    private void SyncKnownVoiceUsers(ulong? targetGuildId = null, IVoiceChannel? targetChannel = null)
     {
         HashSet<ulong> ids = [.._voiceUserIds.Keys];
 
@@ -279,29 +285,30 @@ public sealed class MusicService : IMusicService, IAsyncDisposable
             ids.Add(_discord.CurrentUser.Id);
         }
 
+        HashSet<ulong> guildIds = [.. _sessions.Keys];
+        if (targetGuildId.HasValue)
+        {
+            guildIds.Add(targetGuildId.Value);
+        }
+
         if (targetChannel is SocketVoiceChannel targetSocketChannel)
         {
+            guildIds.Add(targetSocketChannel.Guild.Id);
             foreach (var user in targetSocketChannel.ConnectedUsers)
             {
                 ids.Add(user.Id);
             }
-
-            foreach (var user in targetSocketChannel.Guild.Users)
-            {
-                if (user.VoiceChannel?.Id == targetSocketChannel.Id)
-                {
-                    ids.Add(user.Id);
-                }
-            }
         }
 
-        foreach (var guildId in _sessions.Keys)
+        foreach (var guildId in guildIds)
         {
             var guild = _discord.GetGuild(guildId);
             if (guild is null)
             {
                 continue;
             }
+
+            CollectGuildVoiceStateUserIds(guild, ids);
 
             foreach (var user in guild.Users)
             {
@@ -313,6 +320,56 @@ public sealed class MusicService : IMusicService, IAsyncDisposable
         }
 
         DaveNativeCompat.SyncKnownUsers(ids);
+    }
+
+    private static void CollectGuildVoiceStateUserIds(SocketGuild guild, HashSet<ulong> ids)
+    {
+        try
+        {
+            if (GuildVoiceStatesField?.GetValue(guild) is IDictionary voiceStates)
+            {
+                foreach (var key in voiceStates.Keys)
+                {
+                    if (key is ulong userId && userId != 0)
+                    {
+                        ids.Add(userId);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore reflection differences across future Discord.Net versions.
+        }
+    }
+
+    private static int CountChannelVoiceStates(SocketGuild guild, ulong voiceChannelId, ulong botUserId)
+    {
+        try
+        {
+            if (GuildVoiceStatesField?.GetValue(guild) is IDictionary voiceStates)
+            {
+                var count = 0;
+                foreach (DictionaryEntry entry in voiceStates)
+                {
+                    if (entry.Key is ulong userId
+                        && userId != botUserId
+                        && entry.Value is SocketVoiceState state
+                        && state.VoiceChannel?.Id == voiceChannelId)
+                    {
+                        count++;
+                    }
+                }
+
+                return count;
+            }
+        }
+        catch
+        {
+            // Fall back to cached ConnectedUsers count.
+        }
+
+        return 0;
     }
 
     private void RemoveSession(ulong guildId)

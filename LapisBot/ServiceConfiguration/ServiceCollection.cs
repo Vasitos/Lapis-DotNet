@@ -19,6 +19,7 @@ public static class ServiceCollection
     {
         var socketConfig = new DiscordSocketConfig
         {
+            AlwaysDownloadUsers = true,
             GatewayIntents = GatewayIntents.AllUnprivileged
                              | GatewayIntents.GuildMembers
                              | GatewayIntents.GuildBans
