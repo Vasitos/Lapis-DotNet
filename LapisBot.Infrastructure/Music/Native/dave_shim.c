@@ -249,6 +249,41 @@ void lapisDaveSetKnownUsers(const char* csvUserIds)
     pthread_mutex_unlock(&g_mutex);
 }
 
+void lapisDaveAddKnownUser(const char* userId)
+{
+    char cand[ID_BUF_SIZE];
+    if (!extract_digits(userId, cand))
+    {
+        return;
+    }
+
+    pthread_mutex_lock(&g_mutex);
+
+    for (size_t i = 0; i < g_known_count; i++)
+    {
+        if (strcmp(g_known_users[i], cand) == 0)
+        {
+            pthread_mutex_unlock(&g_mutex);
+            return;
+        }
+    }
+
+    if (g_known_count < MAX_KNOWN_USERS)
+    {
+        strncpy(g_known_users[g_known_count], cand, ID_BUF_SIZE - 1);
+        g_known_users[g_known_count][ID_BUF_SIZE - 1] = '\0';
+        g_known_count++;
+    }
+    else
+    {
+        memmove(&g_known_users[0], &g_known_users[1], (MAX_KNOWN_USERS - 1) * ID_BUF_SIZE);
+        strncpy(g_known_users[MAX_KNOWN_USERS - 1], cand, ID_BUF_SIZE - 1);
+        g_known_users[MAX_KNOWN_USERS - 1][ID_BUF_SIZE - 1] = '\0';
+    }
+
+    pthread_mutex_unlock(&g_mutex);
+}
+
 void daveSessionInit(void* session, uint16_t version, uint64_t groupId, const char* selfUserId)
 {
     char clean_self[ID_BUF_SIZE];
