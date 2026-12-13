@@ -5,6 +5,12 @@
 
 app = "lapisbot"
 primary_region = "bog"
+swap_size_mb = 512
+
+[env]
+  # Cap deno (yt-dlp's JS runtime) and the .NET GC so the 512MB machine does not OOM-kill deno.
+  DENO_V8_FLAGS = "--max-old-space-size=128"
+  DOTNET_GCConserveMemory = "7"
 
 [build]
   dockerfile = "/LapisBot/Dockerfile"
