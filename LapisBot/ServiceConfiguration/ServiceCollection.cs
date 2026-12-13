@@ -19,7 +19,10 @@ public static class ServiceCollection
     {
         var socketConfig = new DiscordSocketConfig
         {
-            GatewayIntents = GatewayIntents.AllUnprivileged | GatewayIntents.GuildMembers | GatewayIntents.GuildBans
+            GatewayIntents = GatewayIntents.AllUnprivileged
+                             | GatewayIntents.GuildMembers
+                             | GatewayIntents.GuildBans
+                             | GatewayIntents.GuildVoiceStates
         };
         var socketClient = new DiscordSocketClient(socketConfig);
 

@@ -37,12 +37,14 @@ public class InteractionHandlingService : IHostedService
     {
         _discord.Ready += () => _interactions.RegisterCommandsGloballyAsync(true);
         _discord.InteractionCreated += OnInteractionAsync;
+        _interactions.InteractionExecuted += OnInteractionExecutedAsync;
 
         await _interactions.AddModulesAsync(Assembly.GetEntryAssembly(), _services);
     }
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
+        _interactions.InteractionExecuted -= OnInteractionExecutedAsync;
         _interactions.Dispose();
         return Task.CompletedTask;
     }
@@ -52,18 +54,50 @@ public class InteractionHandlingService : IHostedService
         try
         {
             var context = new SocketInteractionContext(_discord, interaction);
-            var result = await _interactions.ExecuteCommandAsync(context, _services);
-
-            if (!result.IsSuccess)
-                await context.Channel.SendMessageAsync(result.ToString());
+            await _interactions.ExecuteCommandAsync(context, _services);
         }
-        catch
+        catch (Exception ex)
         {
+            _logger.LogError(ex, "Unhandled exception while executing interaction {InteractionId}.", interaction.Id);
             if (interaction.Type == InteractionType.ApplicationCommand)
             {
                 await interaction.GetOriginalResponseAsync()
                     .ContinueWith(msg => msg.Result.DeleteAsync());
             }
+        }
+    }
+
+    private async Task OnInteractionExecutedAsync(ICommandInfo commandInfo, IInteractionContext context, IResult result)
+    {
+        if (result.IsSuccess)
+        {
+            return;
+        }
+
+        _logger.LogWarning(
+            "Interaction command '{Command}' failed ({Error}): {Reason}",
+            commandInfo?.Name ?? "unknown",
+            result.Error,
+            result.ErrorReason);
+
+        var message = string.IsNullOrWhiteSpace(result.ErrorReason)
+            ? result.ToString()
+            : result.ErrorReason;
+
+        try
+        {
+            if (context.Interaction.HasResponded)
+            {
+                await context.Interaction.FollowupAsync(message, ephemeral: true);
+            }
+            else
+            {
+                await context.Interaction.RespondAsync(message, ephemeral: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to send interaction error response.");
         }
     }
 }
