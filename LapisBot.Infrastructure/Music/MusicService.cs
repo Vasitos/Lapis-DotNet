@@ -15,6 +15,7 @@ public sealed class MusicService : IMusicService, IAsyncDisposable
     private readonly MusicConfiguration _config;
     private readonly ILogger<MusicService> _logger;
     private readonly ConcurrentDictionary<ulong, GuildMusicSession> _sessions = new();
+    private readonly ConcurrentDictionary<ulong, byte> _voiceUserIds = new();
 
     public MusicService(
         DiscordSocketClient discord,
@@ -67,6 +68,12 @@ public sealed class MusicService : IMusicService, IAsyncDisposable
         var session = _sessions.GetOrAdd(
             guildId,
             id => new GuildMusicSession(id, _ytDlpService, _config, _logger, RemoveSession));
+
+        if (voiceChannel is SocketVoiceChannel socketChannel && !socketChannel.Guild.HasAllMembers)
+        {
+            // Users already in voice may be missing from the cache, and libdave rejects the MLS welcome if it doesn't know them.
+            await socketChannel.Guild.DownloadUsersAsync().ConfigureAwait(false);
+        }
 
         SyncKnownVoiceUsers(voiceChannel);
 
@@ -214,6 +221,12 @@ public sealed class MusicService : IMusicService, IAsyncDisposable
             return Task.CompletedTask;
         }
 
+        // Never removed on purpose: users who left can still be members of the MLS group.
+        if (after.VoiceChannel is not null)
+        {
+            _voiceUserIds[user.Id] = 0;
+        }
+
         var guildId = before.VoiceChannel?.Guild.Id ?? after.VoiceChannel?.Guild.Id;
         if (guildId is null || !_sessions.TryGetValue(guildId.Value, out var session))
         {
@@ -259,7 +272,7 @@ public sealed class MusicService : IMusicService, IAsyncDisposable
 
     private void SyncKnownVoiceUsers(IVoiceChannel? targetChannel = null)
     {
-        HashSet<ulong> ids = [];
+        HashSet<ulong> ids = [.._voiceUserIds.Keys];
 
         if (_discord.CurrentUser is not null)
         {
